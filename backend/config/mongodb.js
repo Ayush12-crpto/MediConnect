@@ -1,11 +1,38 @@
 import mongoose from 'mongoose';
 
-const connectDB = async () => {
-    mongoose.connection.on('connected', () => console.log("database connected"))
-    await mongoose.connect(process.env.MONGODB_URI, {
-        serverSelectionTimeoutMS: 30000,  // wait 30s before timing out
-        tls: true,                         // force TLS (works on restricted networks)
-        tlsAllowInvalidCertificates: false
-    });
+let cached = globalThis.__mongooseCache;
+if (!cached) {
+    cached = globalThis.__mongooseCache = { conn: null, promise: null };
 }
-export default connectDB
+
+const connectDB = async () => {
+    if (cached.conn && mongoose.connection.readyState === 1) {
+        return cached.conn;
+    }
+
+    if (!process.env.MONGODB_URI) {
+        throw new Error('MONGODB_URI environment variable is not set');
+    }
+
+    if (!cached.promise) {
+        mongoose.set('bufferCommands', false);
+        mongoose.connection.once('connected', () => console.log('database connected'));
+
+        cached.promise = mongoose
+            .connect(process.env.MONGODB_URI, {
+                serverSelectionTimeoutMS: 10000,
+                tls: true,
+                tlsAllowInvalidCertificates: false,
+            })
+            .then((mongooseInstance) => mongooseInstance)
+            .catch((err) => {
+                cached.promise = null;
+                throw err;
+            });
+    }
+
+    cached.conn = await cached.promise;
+    return cached.conn;
+};
+
+export default connectDB;
